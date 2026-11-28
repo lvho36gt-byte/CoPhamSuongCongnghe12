@@ -1,0 +1,113 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+    /* Default Palette: Biển Xanh Đà Nẵng (Sapphire Cobalt + Warm Amber) */
+    --accent: #1d4ed8;
+    --accent-hover: #1e40af;
+    --accent-soft: #eff6ff;
+    --accent-border: #bfdbfe;
+    --accent-text: #1d4ed8;
+    --accent-secondary: #d97706;
+    --hero-from: #0b1f3a;
+    --hero-via: #143766;
+    --hero-to: #1d4ed8;
+    --page-bg: #f3f7fc;
+  }
+
+  :root[data-palette="pcb"] {
+    /* Mạch In Ngọc Lục (PCB Emerald + Copper Gold) */
+    --accent: #047857;
+    --accent-hover: #065f46;
+    --accent-soft: #ecfdf5;
+    --accent-border: #a7f3d0;
+    --accent-text: #047857;
+    --accent-secondary: #ca8a04;
+    --hero-from: #06281e;
+    --hero-via: #0b4a38;
+    --hero-to: #047857;
+    --page-bg: #f2f9f6;
+  }
+
+  :root[data-palette="sunset"] {
+    /* Hoàng Hôn Sông Hàn (Royal Indigo + Warm Coral) */
+    --accent: #4338ca;
+    --accent-hover: #3730a3;
+    --accent-soft: #eef2ff;
+    --accent-border: #c7d2fe;
+    --accent-text: #4338ca;
+    --accent-secondary: #e11d48;
+    --hero-from: #1b1445;
+    --hero-via: #312e81;
+    --hero-to: #6d28d9;
+    --page-bg: #f6f5fc;
+  }
+
+  .dark {
+    --accent-soft: rgba(56, 189, 248, 0.14);
+    --accent-border: rgba(56, 189, 248, 0.35);
+    --accent-text: #38bdf8;
+    --page-bg: #080d1a;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  body {
+    background-color: var(--page-bg);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+.hero-surface {
+  background: linear-gradient(125deg, var(--hero-from) 0%, var(--hero-via) 52%, var(--hero-to) 100%);
+}
+
+/* Blueprint grid for circuit workshop canvas */
+.circuit-grid {
+  background-size: 24px 24px;
+  background-image:
+    linear-gradient(to right, rgba(30, 64, 175, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(30, 64, 175, 0.08) 1px, transparent 1px);
+}
+
+.dark .circuit-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.12) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.12) 1px, transparent 1px);
+}
+
+/* Custom accessible focus ring */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
