@@ -5,11 +5,16 @@ import {
   CheckCircle2,
   Download,
   Plus,
+  Power,
+  Redo2,
   RotateCw,
   Save,
   Sparkles,
   Trash2,
+  Undo2,
   XCircle,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { CIRCUIT_PRESETS } from '../data/circuitPresets';
 import { computeLdrResistance, solveCircuit } from '../engine/circuitSolver';
@@ -85,8 +90,48 @@ export const CircuitWorkshop: React.FC<CircuitWorkshopProps> = ({
   const [aiAnalysis, setAiAnalysis] = useState<string | null>(null);
   const [aiLoading, setAiLoading] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [masterPower, setMasterPower] = useState(true);
+  const [zoomPct, setZoomPct] = useState(100);
+  const [activeWireColor, setActiveWireColor] = useState('#0284c7');
+  const [wireColors, setWireColors] = useState<Record<string, string>>({});
+  const [historyPast, setHistoryPast] = useState<{ components: CircuitComponent[]; wires: CircuitWire[] }[]>([]);
+  const [historyFuture, setHistoryFuture] = useState<{ components: CircuitComponent[]; wires: CircuitWire[] }[]>([]);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+
+  const pushHistory = (nextComps: CircuitComponent[], nextWires: CircuitWire[]) => {
+    setHistoryPast((prev) => [
+      ...prev.slice(-29),
+      { components: components.map((c) => ({ ...c })), wires: wires.map((w) => ({ ...w })) },
+    ]);
+    setHistoryFuture([]);
+    setComponents(nextComps);
+    setWires(nextWires);
+  };
+
+  const handleUndo = () => {
+    if (historyPast.length === 0) return;
+    const last = historyPast[historyPast.length - 1];
+    setHistoryFuture((f) => [
+      { components: components.map((c) => ({ ...c })), wires: wires.map((w) => ({ ...w })) },
+      ...f.slice(0, 29),
+    ]);
+    setHistoryPast((p) => p.slice(0, -1));
+    setComponents(last.components);
+    setWires(last.wires);
+  };
+
+  const handleRedo = () => {
+    if (historyFuture.length === 0) return;
+    const next = historyFuture[0];
+    setHistoryPast((p) => [
+      ...p.slice(-29),
+      { components: components.map((c) => ({ ...c })), wires: wires.map((w) => ({ ...w })) },
+    ]);
+    setHistoryFuture((f) => f.slice(1));
+    setComponents(next.components);
+    setWires(next.wires);
+  };
 
   useEffect(() => {
     if (!initialPresetId) return;
@@ -101,8 +146,18 @@ export const CircuitWorkshop: React.FC<CircuitWorkshopProps> = ({
     }
   }, [initialPresetId, allPresets]);
 
-  // Run real MNA Circuit Solver on every edit
-  const solveResult = useMemo(() => solveCircuit(components, wires), [components, wires]);
+  // Run real MNA Circuit Solver on every edit (respects Master Power ON/OFF switch)
+  const effectiveComponents = useMemo(
+    () =>
+      masterPower
+        ? components
+        : components.map((c) => (c.type === 'DC_SOURCE' ? { ...c, value: 0 } : c)),
+    [components, masterPower]
+  );
+  const solveResult = useMemo(
+    () => solveCircuit(effectiveComponents, wires),
+    [effectiveComponents, wires]
+  );
 
   const selectedComp = useMemo(
     () => components.find((c) => c.id === selectedCompId) ?? null,
@@ -183,20 +238,23 @@ export const CircuitWorkshop: React.FC<CircuitWorkshopProps> = ({
       ratedPowerW: type === 'RESISTOR' ? 0.25 : undefined,
       ledColor: type === 'LED' ? 'red' : undefined,
     };
-    setComponents((prev) => [...prev, newComp]);
+    pushHistory([...components, newComp], wires);
     setSelectedCompId(newComp.id);
   };
 
   const deleteSelected = () => {
     if (selectedWireId) {
-      setWires((prev) => prev.filter((w) => w.id !== selectedWireId));
+      pushHistory(
+        components,
+        wires.filter((w) => w.id !== selectedWireId)
+      );
       setSelectedWireId(null);
       return;
     }
     if (selectedCompId) {
-      setComponents((prev) => prev.filter((c) => c.id !== selectedCompId));
-      setWires((prev) =>
-        prev.filter((w) => w.fromCompId !== selectedCompId && w.toCompId !== selectedCompId)
+      pushHistory(
+        components.filter((c) => c.id !== selectedCompId),
+        wires.filter((w) => w.fromCompId !== selectedCompId && w.toCompId !== selectedCompId)
       );
       setSelectedCompId(null);
     }
@@ -204,12 +262,13 @@ export const CircuitWorkshop: React.FC<CircuitWorkshopProps> = ({
 
   const rotateSelected = () => {
     if (!selectedCompId) return;
-    setComponents((prev) =>
-      prev.map((c) =>
+    pushHistory(
+      components.map((c) =>
         c.id === selectedCompId
           ? { ...c, rotation: (((c.rotation + 90) % 360) as 0 | 90 | 180 | 270) }
           : c
-      )
+      ),
+      wires
     );
   };
 
@@ -235,16 +294,18 @@ export const CircuitWorkshop: React.FC<CircuitWorkshopProps> = ({
           w.fromPin === pin)
     );
     if (!exists) {
-      setWires((prev) => [
-        ...prev,
+      const newId = `w_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+      pushHistory(components, [
+        ...wires,
         {
-          id: `w_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+          id: newId,
           fromCompId: wireStart.compId,
           fromPin: wireStart.pin,
           toCompId: compId,
           toPin: pin,
         },
       ]);
+      setWireColors((prev) => ({ ...prev, [newId]: activeWireColor }));
     }
     setWireStart(null);
   };
@@ -423,6 +484,88 @@ export const CircuitWorkshop: React.FC<CircuitWorkshopProps> = ({
             </button>
           ))}
         </div>
+
+        {/* Section XIV Enhancement Strip: Master Power, Wire Color, Undo/Redo, Zoom */}
+        <div className="mt-3 pt-3 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMasterPower((p) => !p)}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg font-semibold border whitespace-nowrap shrink-0 ${
+                masterPower
+                  ? 'bg-emerald-600 text-white border-emerald-600'
+                  : 'bg-rose-600 text-white border-rose-600'
+              }`}
+            >
+              <Power className="w-3.5 h-3.5" />
+              {masterPower ? 'Nguồn chính: BẬT' : 'Nguồn chính: TẮT'}
+            </button>
+
+            <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800">
+              <span className="text-slate-600 dark:text-slate-300 font-medium">Màu dây:</span>
+              {[
+                { hex: '#0284c7', name: 'Xanh dương' },
+                { hex: '#dc2626', name: 'Đỏ (Nguồn +)' },
+                { hex: '#059669', name: 'Xanh lá' },
+                { hex: '#f59e0b', name: 'Vàng' },
+                { hex: '#0f172a', name: 'Đen (GND)' },
+              ].map((c) => (
+                <button
+                  key={c.hex}
+                  type="button"
+                  title={c.name}
+                  onClick={() => setActiveWireColor(c.hex)}
+                  className={`w-4 h-4 rounded-full border-2 ${
+                    activeWireColor === c.hex ? 'border-sky-500 scale-110' : 'border-white dark:border-slate-600'
+                  }`}
+                  style={{ backgroundColor: c.hex }}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              disabled={historyPast.length === 0}
+              onClick={handleUndo}
+              title="Hoàn tác (Undo)"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              Hoàn tác
+            </button>
+            <button
+              type="button"
+              disabled={historyFuture.length === 0}
+              onClick={handleRedo}
+              title="Làm lại (Redo)"
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40"
+            >
+              <Redo2 className="w-3.5 h-3.5" />
+              Làm lại
+            </button>
+            <button
+              type="button"
+              onClick={() => setZoomPct((z) => Math.max(75, z - 15))}
+              title="Thu nhỏ bảng mạch"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <ZoomOut className="w-3.5 h-3.5" />
+            </button>
+            <span className="font-mono text-[11px] w-10 text-center text-slate-600 dark:text-slate-300">
+              {zoomPct}%
+            </span>
+            <button
+              type="button"
+              onClick={() => setZoomPct((z) => Math.min(150, z + 15))}
+              title="Phóng to bảng mạch"
+              className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              <ZoomIn className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Main Split: Interactive Schematic Canvas + Inspector & Fault Diagnostics */}
@@ -468,7 +611,7 @@ export const CircuitWorkshop: React.FC<CircuitWorkshopProps> = ({
             <div className="circuit-grid relative overflow-x-auto">
               <svg
                 ref={svgRef}
-                viewBox="0 0 768 408"
+                viewBox={`${(768 - 768 / (zoomPct / 100)) / 2} ${(408 - 408 / (zoomPct / 100)) / 2} ${768 / (zoomPct / 100)} ${408 / (zoomPct / 100)}`}
                 className="w-full min-w-[640px] h-[360px] sm:h-[408px] select-none touch-none"
                 onPointerMove={handlePointerMoveSvg}
                 onPointerUp={handlePointerUpSvg}
@@ -487,7 +630,8 @@ export const CircuitWorkshop: React.FC<CircuitWorkshopProps> = ({
                   const p2 = getPinCoords(c2, w.toPin);
                   const isSel = selectedWireId === w.id;
                   const tel1 = solveResult.telemetry[c1.id];
-                  const activeFlow = tel1 && Math.abs(tel1.currentA) > 1e-4 && solveResult.converged;
+                  const activeFlow = masterPower && tel1 && Math.abs(tel1.currentA) > 1e-4 && solveResult.converged;
+                  const customColor = wireColors[w.id];
                   const midX = (p1.x + p2.x) / 2;
                   const pathD = `M ${p1.x} ${p1.y} L ${midX} ${p1.y} L ${midX} ${p2.y} L ${p2.x} ${p2.y}`;
 
@@ -505,7 +649,7 @@ export const CircuitWorkshop: React.FC<CircuitWorkshopProps> = ({
                       <path
                         d={pathD}
                         fill="none"
-                        stroke={isSel ? '#e11d48' : activeFlow ? '#0284c7' : '#64748b'}
+                        stroke={isSel ? '#e11d48' : customColor ?? (activeFlow ? '#0284c7' : '#64748b')}
                         strokeWidth={isSel ? 3.5 : 2.5}
                         strokeLinecap="round"
                         strokeLinejoin="round"

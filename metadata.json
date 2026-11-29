@@ -1,6 +1,6 @@
 {
   "name": "ELECTROLAB 12 AI 2.0",
   "description": "Phòng thí nghiệm mô phỏng mạch điện – điện tử, xưởng lắp ráp kéo thả, đồ thị dao động kí thời gian thực, AI tạo mô phỏng và quản lí năng lực Công nghệ 12 (Kết nối tri thức với cuộc sống).",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

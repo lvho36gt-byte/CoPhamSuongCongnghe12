@@ -342,3 +342,309 @@ render();
     .slice(0, 40) || 'mo-phong';
   triggerDownload(blob, `ELECTROLAB12_${slug}.html`);
 }
+
+function renderVietnameseTextPageToCanvas(title: string, subtitle: string, sections: { heading: string; lines: string[] }[]): HTMLCanvasElement {
+  const width = 1240;
+  const lineH = 30;
+  const padX = 72;
+  const maxTextW = width - padX * 2;
+
+  const measureCanvas = document.createElement('canvas');
+  const mctx = measureCanvas.getContext('2d')!;
+  const wrapText = (text: string, font: string): string[] => {
+    mctx.font = font;
+    const words = text.split(/\s+/);
+    const out: string[] = [];
+    let current = '';
+    for (const w of words) {
+      const test = current ? `${current} ${w}` : w;
+      if (mctx.measureText(test).width > maxTextW && current) {
+        out.push(current);
+        current = w;
+      } else {
+        current = test;
+      }
+    }
+    if (current) out.push(current);
+    return out.length ? out : [''];
+  };
+
+  let totalHeight = 230;
+  const prepared = sections.map((sec) => {
+    const wrapped = sec.lines.flatMap((l) => wrapText(l, '19px "Plus Jakarta Sans", system-ui, sans-serif'));
+    totalHeight += 48 + wrapped.length * lineH + 22;
+    return { heading: sec.heading, wrapped };
+  });
+  totalHeight = Math.max(1754, totalHeight + 80);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = totalHeight;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, totalHeight);
+
+  // Header band
+  ctx.fillStyle = '#0b1f3a';
+  ctx.fillRect(0, 0, width, 152);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 30px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText(title, padX, 66);
+  ctx.fillStyle = '#cbd5e1';
+  ctx.font = '18px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText(subtitle, padX, 106);
+  ctx.fillStyle = '#fcd34d';
+  ctx.font = '16px "Plus Jakarta Sans", system-ui, sans-serif';
+  ctx.fillText('Cô Phạm Thị Tuyết Sương · Trường THPT Hoàng Diệu – Thành phố Đà Nẵng · ELECTROLAB 12 AI', padX, 134);
+
+  let y = 204;
+  for (const sec of prepared) {
+    ctx.fillStyle = '#0f172a';
+    ctx.font = 'bold 22px "Plus Jakarta Sans", system-ui, sans-serif';
+    ctx.fillText(sec.heading, padX, y);
+    y += 10;
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(padX, y);
+    ctx.lineTo(width - padX, y);
+    ctx.stroke();
+    y += 30;
+
+    ctx.fillStyle = '#334155';
+    ctx.font = '19px "Plus Jakarta Sans", system-ui, sans-serif';
+    for (const line of sec.wrapped) {
+      ctx.fillText(line, padX, y);
+      y += lineH;
+    }
+    y += 20;
+  }
+
+  return canvas;
+}
+
+export async function exportLabReportWord(report: import('../types/electrolab').LabReportRecord): Promise<void> {
+  const { Document, Packer, Paragraph, HeadingLevel, TextRun } = await import('docx');
+  const doc = new Document({
+    sections: [
+      {
+        children: [
+          new Paragraph({
+            text: 'BÁO CÁO THỰC HÀNH MÔ PHỎNG CÔNG NGHỆ 12',
+            heading: HeadingLevel.HEADING_1,
+          }),
+          new Paragraph({
+            children: [
+              new TextRun({
+                text: 'ELECTROLAB 12 AI · Cô Phạm Thị Tuyết Sương · Trường THPT Hoàng Diệu – Thành phố Đà Nẵng',
+                italics: true,
+              }),
+            ],
+          }),
+          new Paragraph({ text: '' }),
+          new Paragraph({ text: `Bài thực hành: #${report.simId} — ${report.simTitle}`, heading: HeadingLevel.HEADING_2 }),
+          new Paragraph({ text: `Họ tên học sinh: ${report.studentName || 'Chưa nhập'} (Mã HS: ${report.studentCode || '---'}) · Lớp: ${report.className || '12'}` }),
+          new Paragraph({ text: `Thời gian lập báo cáo: ${new Date(report.createdAt).toLocaleString('vi-VN')}` }),
+          new Paragraph({ text: '' }),
+          new Paragraph({ text: '1. Mục tiêu thực hành', heading: HeadingLevel.HEADING_3 }),
+          new Paragraph({ text: report.objective || '---' }),
+          new Paragraph({ text: '2. Thông số đã sử dụng trong mô phỏng', heading: HeadingLevel.HEADING_3 }),
+          new Paragraph({ text: report.parametersSummary || '---' }),
+          new Paragraph({ text: '3. Kết quả đo ảo từ bộ giải vật lí', heading: HeadingLevel.HEADING_3 }),
+          new Paragraph({ text: report.measurementsSummary || '---' }),
+          new Paragraph({ text: '4. Nhận xét của học sinh', heading: HeadingLevel.HEADING_3 }),
+          new Paragraph({ text: report.studentObservation || 'Chưa có nhận xét.' }),
+          new Paragraph({ text: '5. Kết luận', heading: HeadingLevel.HEADING_3 }),
+          new Paragraph({ text: report.conclusion || 'Chưa có kết luận.' }),
+          new Paragraph({ text: '6. Kết quả đánh giá', heading: HeadingLevel.HEADING_3 }),
+          new Paragraph({
+            text: `Điểm kiểm tra nhanh: ${report.quizScore !== null ? `${report.quizScore.toFixed(1)} / 10` : 'Chưa làm bài kiểm tra'}${report.teacherEvaluation ? ` · Đánh giá GV: ${report.teacherEvaluation}` : ''}`,
+          }),
+        ],
+      },
+    ],
+  });
+  const blob = await Packer.toBlob(doc);
+  triggerDownload(blob, `BaoCaoThucHanh_Bai${report.simId}_${Date.now()}.docx`);
+}
+
+export async function exportLabReportPdf(report: import('../types/electrolab').LabReportRecord): Promise<void> {
+  const { jsPDF } = await import('jspdf');
+  const canvas = renderVietnameseTextPageToCanvas(
+    `BÁO CÁO THỰC HÀNH: BÀI #${report.simId}`,
+    report.simTitle,
+    [
+      {
+        heading: 'Thông tin học sinh',
+        lines: [
+          `Họ tên: ${report.studentName || 'Chưa nhập'}   |   Mã HS: ${report.studentCode || '---'}   |   Lớp: ${report.className || '---'}`,
+          `Ngày thực hành: ${new Date(report.createdAt).toLocaleString('vi-VN')}`,
+        ],
+      },
+      { heading: '1. Mục tiêu', lines: [report.objective || '---'] },
+      { heading: '2. Thông số đã sử dụng', lines: [report.parametersSummary || '---'] },
+      { heading: '3. Kết quả đo ảo', lines: [report.measurementsSummary || '---'] },
+      { heading: '4. Nhận xét của học sinh', lines: [report.studentObservation || 'Chưa có nhận xét.'] },
+      { heading: '5. Kết luận & Đánh giá', lines: [report.conclusion || 'Chưa có kết luận.', `Điểm kiểm tra: ${report.quizScore !== null ? `${report.quizScore.toFixed(1)} / 10` : 'Chưa chấm'}`] },
+    ]
+  );
+
+  const imgData = canvas.toDataURL('image/png');
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pdfW = pdf.internal.pageSize.getWidth();
+  const pdfH = (canvas.height * pdfW) / canvas.width;
+  pdf.addImage(imgData, 'PNG', 0, 0, pdfW, Math.min(297, pdfH));
+  pdf.save(`BaoCaoThucHanh_Bai${report.simId}_${Date.now()}.pdf`);
+}
+
+export function exportLabReportPng(report: import('../types/electrolab').LabReportRecord): void {
+  const canvas = renderVietnameseTextPageToCanvas(
+    `BÁO CÁO THỰC HÀNH: BÀI #${report.simId}`,
+    report.simTitle,
+    [
+      {
+        heading: 'Thông tin học sinh',
+        lines: [
+          `Họ tên: ${report.studentName || 'Chưa nhập'} | Mã HS: ${report.studentCode || '---'} | Lớp: ${report.className || '---'}`,
+          `Thời gian: ${new Date(report.createdAt).toLocaleString('vi-VN')}`,
+        ],
+      },
+      { heading: '1. Mục tiêu', lines: [report.objective || '---'] },
+      { heading: '2. Thông số mô phỏng', lines: [report.parametersSummary || '---'] },
+      { heading: '3. Kết quả đo ảo', lines: [report.measurementsSummary || '---'] },
+      { heading: '4. Nhận xét & Kết luận', lines: [report.studentObservation || '---', report.conclusion || '---'] },
+    ]
+  );
+  exportCanvasToPng(canvas, `BaoCaoThucHanh_Bai${report.simId}_${Date.now()}.png`);
+}
+
+export async function exportEvidenceReportWord(store: AppStoreData): Promise<void> {
+  const { Document, Packer, Paragraph, HeadingLevel } = await import('docx');
+  const progressList = Object.values(store.simProgress ?? {});
+  const completedCount = progressList.filter((p) => p.completed).length;
+  const rubrics = store.rubricEvaluations ?? [];
+  const reports = store.labReports ?? [];
+
+  const children = [
+    new Paragraph({ text: 'HỒ SƠ MINH CHỨNG SÁNG KIẾN KINH NGHIỆM', heading: HeadingLevel.HEADING_1 }),
+    new Paragraph({ text: store.skknMeta.title }),
+    new Paragraph({ text: `Tác giả: ${store.skknMeta.author || 'Cô Phạm Thị Tuyết Sương'} · Đơn vị: ${store.skknMeta.unit || 'Trường THPT Hoàng Diệu – Thành phố Đà Nẵng'}` }),
+    new Paragraph({ text: `Năm học: ${store.skknMeta.schoolYear} · Ngày xuất: ${new Date().toLocaleString('vi-VN')}` }),
+    new Paragraph({ text: '' }),
+    new Paragraph({ text: '1. Thống kê thực hành thực tế ghi nhận trong hệ thống', heading: HeadingLevel.HEADING_2 }),
+    new Paragraph({ text: `- Số bài mô phỏng đã có tương tác: ${progressList.length} / 60 bài` }),
+    new Paragraph({ text: `- Số bài mô phỏng đã hoàn thành: ${completedCount} / 60 bài` }),
+    new Paragraph({ text: `- Tổng số báo cáo thực hành đã lưu: ${reports.length}` }),
+    new Paragraph({ text: `- Tổng số phiếu đánh giá Rubric 5 năng lực: ${rubrics.length}` }),
+    new Paragraph({ text: '' }),
+    new Paragraph({ text: '2. Kết quả đánh giá Rubric năng lực công nghệ (Thang 100 điểm)', heading: HeadingLevel.HEADING_2 }),
+    ...(rubrics.length === 0
+      ? [new Paragraph({ text: 'Chưa có dữ liệu thực nghiệm.' })]
+      : rubrics.map((r) => {
+          const total = r.scores.NTCN + r.scores.GTCN + r.scores.SDCN + r.scores.DGCN + r.scores.TKKT;
+          return new Paragraph({
+            text: `• ${r.studentName} (${r.className}): Tổng ${total}/100 [NTCN:${r.scores.NTCN}, GTCN:${r.scores.GTCN}, SDCN:${r.scores.SDCN}, DGCN:${r.scores.DGCN}, TKKT:${r.scores.TKKT}] — ${r.approved ? 'GV đã duyệt' : 'Chưa duyệt'}`,
+          });
+        })),
+  ];
+
+  const doc = new Document({ sections: [{ children }] });
+  const blob = await Packer.toBlob(doc);
+  triggerDownload(blob, `ELECTROLAB12_MinhChungSKKN_${new Date().toISOString().slice(0, 10)}.docx`);
+}
+
+export async function exportEvidenceExcel(store: AppStoreData): Promise<void> {
+  const ExcelJS = await import('exceljs');
+  const wb = new ExcelJS.Workbook();
+  const wsProg = wb.addWorksheet('TienDoMoPhong');
+  wsProg.columns = [
+    { header: 'Mã bài', key: 'simId', width: 10 },
+    { header: 'Hoàn thành', key: 'completed', width: 14 },
+    { header: 'Điểm kiểm tra', key: 'quizScore', width: 16 },
+    { header: 'Số lần thử nghiệm', key: 'trialsCount', width: 18 },
+    { header: 'Lỗi phát hiện', key: 'faultsDetected', width: 16 },
+    { header: 'Lỗi đã sửa', key: 'faultsFixed', width: 14 },
+    { header: 'Thời gian (giây)', key: 'timeSpentSec', width: 18 },
+  ];
+  for (const p of Object.values(store.simProgress ?? {})) {
+    wsProg.addRow({
+      simId: p.simId,
+      completed: p.completed ? 'Có' : 'Chưa',
+      quizScore: p.quizScore ?? 'Chưa làm',
+      trialsCount: p.trialsCount,
+      faultsDetected: p.faultsDetected,
+      faultsFixed: p.faultsFixed,
+      timeSpentSec: p.timeSpentSec,
+    });
+  }
+
+  const wsRubric = wb.addWorksheet('RubricNangLuc');
+  wsRubric.columns = [
+    { header: 'Học sinh', key: 'studentName', width: 24 },
+    { header: 'Lớp', key: 'className', width: 12 },
+    { header: 'NTCN (20)', key: 'NTCN', width: 12 },
+    { header: 'GTCN (20)', key: 'GTCN', width: 12 },
+    { header: 'SDCN (20)', key: 'SDCN', width: 12 },
+    { header: 'DGCN (20)', key: 'DGCN', width: 12 },
+    { header: 'TKKT (20)', key: 'TKKT', width: 12 },
+    { header: 'Tổng (100)', key: 'total', width: 14 },
+    { header: 'Trạng thái duyệt', key: 'approved', width: 16 },
+  ];
+  for (const r of store.rubricEvaluations ?? []) {
+    wsRubric.addRow({
+      studentName: r.studentName,
+      className: r.className,
+      NTCN: r.scores.NTCN,
+      GTCN: r.scores.GTCN,
+      SDCN: r.scores.SDCN,
+      DGCN: r.scores.DGCN,
+      TKKT: r.scores.TKKT,
+      total: r.scores.NTCN + r.scores.GTCN + r.scores.SDCN + r.scores.DGCN + r.scores.TKKT,
+      approved: r.approved ? 'Đã duyệt' : 'Nháp',
+    });
+  }
+
+  const buf = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  triggerDownload(blob, `ELECTROLAB12_ThongKeSKKN_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+
+export async function exportEvidencePdf(store: AppStoreData): Promise<void> {
+  const { jsPDF } = await import('jspdf');
+  const progressList = Object.values(store.simProgress ?? {});
+  const completedCount = progressList.filter((p) => p.completed).length;
+  const rubrics = store.rubricEvaluations ?? [];
+  const reports = store.labReports ?? [];
+
+  const canvas = renderVietnameseTextPageToCanvas(
+    'BÁO CÁO MINH CHỨNG SÁNG KIẾN KINH NGHIỆM',
+    store.skknMeta.title,
+    [
+      {
+        heading: '1. Tổng hợp dữ liệu thực nghiệm thực tế',
+        lines: [
+          `Số bài mô phỏng đã tham gia: ${progressList.length}/60   |   Hoàn thành: ${completedCount}/60`,
+          `Số báo cáo thực hành đã lưu: ${reports.length}   |   Số phiếu đánh giá Rubric: ${rubrics.length}`,
+          `Số lượt kiểm tra bài học SGK đã ghi nhận: ${store.assessments.length}`,
+        ],
+      },
+      {
+        heading: '2. Đánh giá 5 thành phần năng lực công nghệ (Thang 100 điểm)',
+        lines:
+          rubrics.length === 0
+            ? ['Chưa có dữ liệu thực nghiệm.']
+            : rubrics.slice(0, 12).map((r) => {
+                const total = r.scores.NTCN + r.scores.GTCN + r.scores.SDCN + r.scores.DGCN + r.scores.TKKT;
+                return `• ${r.studentName} (${r.className}): ${total}/100 (NTCN ${r.scores.NTCN}, GTCN ${r.scores.GTCN}, SDCN ${r.scores.SDCN}, DGCN ${r.scores.DGCN}, TKKT ${r.scores.TKKT})`;
+              }),
+      },
+    ]
+  );
+  const imgData = canvas.toDataURL('image/png');
+  const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const pdfW = pdf.internal.pageSize.getWidth();
+  const pdfH = (canvas.height * pdfW) / canvas.width;
+  pdf.addImage(imgData, 'PNG', 0, 0, pdfW, Math.min(297, pdfH));
+  pdf.save(`ELECTROLAB12_MinhChungSKKN_${new Date().toISOString().slice(0, 10)}.pdf`);
+}

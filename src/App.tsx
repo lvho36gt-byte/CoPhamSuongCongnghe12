@@ -1,20 +1,25 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Menu, Moon, Palette, Sun, X } from 'lucide-react';
 import { AISimulationStudio } from './components/AISimulationStudio';
 import { BackupExportModal } from './components/BackupExportModal';
 import { CircuitWorkshop } from './components/CircuitWorkshop';
 import { CurriculumView } from './components/CurriculumView';
+import { SimulationSystemWorkspace } from './components/SimulationSystemWorkspace';
 import { SpecializedLabsView } from './components/SpecializedLabsView';
 import {
+  AiConnectionStatus,
   AppStoreData,
   CircuitPreset,
   LabModuleId,
+  LabReportRecord,
   LessonItem,
+  RubricEvaluation,
   SavedSimulation,
+  SimProgressRecord,
 } from './types/electrolab';
 import { decodeSimulationFromShare, loadStore, saveStore } from './utils/storage';
 
-type PrimarySection = 'curriculum' | 'workshop' | 'labs' | 'ai-studio';
+type PrimarySection = 'curriculum' | 'sim-system' | 'workshop' | 'labs' | 'ai-studio';
 type SpecializedTab = Exclude<LabModuleId, 'workshop'>;
 type ColorPalette = 'ocean' | 'pcb' | 'sunset';
 
@@ -30,6 +35,7 @@ export default function App() {
   const [labTab, setLabTab] = useState<SpecializedTab>('opamp');
   const [workshopPresetId, setWorkshopPresetId] = useState<string | undefined>(undefined);
   const [aiConfigured, setAiConfigured] = useState<boolean>(false);
+  const [aiStatus, setAiStatus] = useState<AiConnectionStatus>('checking');
   const [sharedSim, setSharedSim] = useState<SavedSimulation | null>(null);
   const [backupOpen, setBackupOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -75,19 +81,30 @@ export default function App() {
     saveStore(store);
   }, [store]);
 
-  // Check backend health & AI key availability
-  useEffect(() => {
-    fetch('/api/health')
+  // Check real verified AI connectivity via /api/ai/status
+  const checkAiStatus = useCallback(() => {
+    setAiStatus('checking');
+    fetch('/api/ai/status')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data && typeof data.aiConfigured === 'boolean') {
-          setAiConfigured(data.aiConfigured);
+        if (data && typeof data.status === 'string') {
+          const st = data.status as AiConnectionStatus;
+          setAiStatus(st);
+          setAiConfigured(st === 'connected');
+        } else {
+          setAiStatus('disconnected');
+          setAiConfigured(false);
         }
       })
       .catch(() => {
+        setAiStatus('disconnected');
         setAiConfigured(false);
       });
   }, []);
+
+  useEffect(() => {
+    checkAiStatus();
+  }, [checkAiStatus]);
 
   // Decode shared simulation link (#sim=...) if opened directly
   useEffect(() => {
@@ -166,8 +183,70 @@ export default function App() {
     }));
   };
 
+  const handleUpdateSimProgress = useCallback(
+    (simId: number, updater: (prev: SimProgressRecord) => SimProgressRecord) => {
+      setStore((prev) => {
+        const currentMap = prev.simProgress ?? {};
+        const existing: SimProgressRecord = currentMap[simId] ?? {
+          simId,
+          completed: false,
+          completedTaskIds: [],
+          quizScore: null,
+          quizCorrect: 0,
+          quizTotal: 5,
+          trialsCount: 0,
+          faultsDetected: 0,
+          faultsFixed: 0,
+          timeSpentSec: 0,
+          favorite: false,
+          lastVisitedAt: new Date().toISOString(),
+        };
+        return {
+          ...prev,
+          simProgress: {
+            ...currentMap,
+            [simId]: updater(existing),
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const handleSaveLabReport = (report: LabReportRecord) => {
+    updateStore((prev) => ({
+      ...prev,
+      labReports: [report, ...(prev.labReports ?? [])],
+    }));
+  };
+
+  const handleSaveRubric = (rubric: RubricEvaluation) => {
+    updateStore((prev) => ({
+      ...prev,
+      rubricEvaluations: [rubric, ...(prev.rubricEvaluations ?? [])],
+    }));
+  };
+
+  const handleDeleteRubric = (id: string) => {
+    updateStore((prev) => ({
+      ...prev,
+      rubricEvaluations: (prev.rubricEvaluations ?? []).filter((r) => r.id !== id),
+    }));
+  };
+
+  const handleAddFeedback = (note: { role: 'teacher' | 'student'; author: string; content: string }) => {
+    updateStore((prev) => ({
+      ...prev,
+      feedbackNotes: [
+        { id: `fb_${Date.now()}`, ...note, createdAt: new Date().toISOString() },
+        ...(prev.feedbackNotes ?? []),
+      ],
+    }));
+  };
+
   const navItems: { id: PrimarySection; label: string }[] = [
     { id: 'curriculum', label: 'Chương trình' },
+    { id: 'sim-system', label: 'Hệ thống Mô phỏng AI' },
     { id: 'workshop', label: 'Xưởng mạch' },
     { id: 'labs', label: 'Phòng Lab' },
     { id: 'ai-studio', label: 'AI Mô phỏng' },
@@ -262,6 +341,20 @@ export default function App() {
             onRecordQuizResult={handleRecordQuizResult}
             palette={palette}
             onChangePalette={setPalette}
+          />
+        )}
+
+        {section === 'sim-system' && (
+          <SimulationSystemWorkspace
+            store={store}
+            aiStatus={aiStatus}
+            onRecheckAiStatus={checkAiStatus}
+            onGoHome={() => setSection('curriculum')}
+            onUpdateSimProgress={handleUpdateSimProgress}
+            onSaveLabReport={handleSaveLabReport}
+            onSaveRubric={handleSaveRubric}
+            onDeleteRubric={handleDeleteRubric}
+            onAddFeedback={handleAddFeedback}
           />
         )}
 

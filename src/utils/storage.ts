@@ -15,12 +15,16 @@ export function createEmptyStore(): AppStoreData {
     activeClassId: null,
     activeStudentId: null,
     skknMeta: {
-      title: 'Ứng dụng phòng thí nghiệm ảo ELECTROLAB 12 AI phát triển năng lực công nghệ cho học sinh lớp 12',
-      author: '',
-      unit: '',
+      title: 'Thiết kế và sử dụng ứng dụng mô phỏng tương tác tích hợp trí tuệ nhân tạo nhằm phát triển năng lực công nghệ cho học sinh lớp 12 trong dạy học Công nghệ Điện – Điện tử',
+      author: 'Cô Phạm Thị Tuyết Sương',
+      unit: 'Trường THPT Hoàng Diệu – Thành phố Đà Nẵng',
       schoolYear: '2025 - 2026',
       methodology: 'Thực nghiệm sư phạm đối chứng trước – sau tác động qua hệ thống bài thực hành SGK Công nghệ 12 (Kết nối tri thức với cuộc sống).',
     },
+    simProgress: {},
+    labReports: [],
+    rubricEvaluations: [],
+    feedbackNotes: [],
   };
 }
 
@@ -76,6 +80,10 @@ export function normalizeStore(raw: Partial<AppStoreData>): AppStoreData {
       ...base.skknMeta,
       ...(raw.skknMeta && typeof raw.skknMeta === 'object' ? raw.skknMeta : {}),
     },
+    simProgress: raw.simProgress && typeof raw.simProgress === 'object' ? raw.simProgress : {},
+    labReports: Array.isArray(raw.labReports) ? raw.labReports : [],
+    rubricEvaluations: Array.isArray(raw.rubricEvaluations) ? raw.rubricEvaluations : [],
+    feedbackNotes: Array.isArray(raw.feedbackNotes) ? raw.feedbackNotes : [],
   };
 }
 
@@ -108,6 +116,13 @@ export function mergeStores(current: AppStoreData, incomingRaw: Partial<AppStore
       ...(incoming.skknMeta.unit ? { unit: incoming.skknMeta.unit } : {}),
       ...(incoming.skknMeta.title ? { title: incoming.skknMeta.title } : {}),
     },
+    simProgress: {
+      ...(current.simProgress ?? {}),
+      ...(incoming.simProgress ?? {}),
+    },
+    labReports: mergeById(current.labReports ?? [], incoming.labReports ?? []),
+    rubricEvaluations: mergeById(current.rubricEvaluations ?? [], incoming.rubricEvaluations ?? []),
+    feedbackNotes: mergeById(current.feedbackNotes ?? [], incoming.feedbackNotes ?? []),
   };
 }
 

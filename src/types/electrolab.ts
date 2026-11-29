@@ -251,6 +251,70 @@ export interface StudentRecord {
   createdAt: string;
 }
 
+export type AiConnectionStatus = 'checking' | 'connected' | 'not_configured' | 'disconnected' | 'quota_exceeded';
+
+export type TutorMode = 'explain' | 'guide' | 'debug' | 'challenge' | 'evaluate';
+
+export interface SimTelemetrySnapshot {
+  simId: number;
+  simTitle: string;
+  lessonRef: string;
+  powerOn: boolean;
+  components: string[];
+  parameters: Record<string, string | number | boolean>;
+  measurements: { label: string; value: string; unit?: string }[];
+  faults: { severity: 'error' | 'warning' | 'info'; message: string }[];
+  currentTask?: string;
+}
+
+export interface SimProgressRecord {
+  simId: number;
+  completed: boolean;
+  completedTaskIds: string[];
+  quizScore: number | null; // 0..10
+  quizCorrect: number;
+  quizTotal: number;
+  trialsCount: number;
+  faultsDetected: number;
+  faultsFixed: number;
+  timeSpentSec: number;
+  favorite: boolean;
+  lastVisitedAt: string;
+}
+
+export interface LabReportRecord {
+  id: string;
+  simId: number;
+  simTitle: string;
+  studentName: string;
+  studentCode: string;
+  className: string;
+  objective: string;
+  parametersSummary: string;
+  measurementsSummary: string;
+  studentObservation: string;
+  conclusion: string;
+  quizScore: number | null;
+  teacherEvaluation?: string;
+  createdAt: string;
+}
+
+export interface RubricEvaluation {
+  id: string;
+  studentName: string;
+  className: string;
+  scores: {
+    NTCN: number; // 0..20
+    GTCN: number; // 0..20
+    SDCN: number; // 0..20
+    DGCN: number; // 0..20
+    TKKT: number; // 0..20
+  };
+  approved: boolean;
+  teacherComment: string;
+  updatedAt: string;
+}
+
 export interface AppStoreData {
   version: number;
   classrooms: Classroom[];
@@ -268,4 +332,8 @@ export interface AppStoreData {
     schoolYear: string;
     methodology: string;
   };
+  simProgress?: Record<number, SimProgressRecord>;
+  labReports?: LabReportRecord[];
+  rubricEvaluations?: RubricEvaluation[];
+  feedbackNotes?: { id: string; role: 'teacher' | 'student'; author: string; content: string; createdAt: string }[];
 }

@@ -396,6 +396,308 @@ async function createServer() {
     }
   });
 
+  // Live verified AI connectivity check (never falsely claims ready without probing)
+  let cachedAiProbe: { status: 'connected' | 'not_configured' | 'disconnected' | 'quota_exceeded'; detail: string; checkedAt: number } | null = null;
+  app.get('/api/ai/status', async (req, res) => {
+    const force = req.query.force === '1';
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.json({
+        status: 'not_configured',
+        detail: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ.',
+        checkedAt: new Date().toISOString(),
+      });
+      return;
+    }
+
+    const now = Date.now();
+    if (!force && cachedAiProbe && now - cachedAiProbe.checkedAt < 60_000) {
+      res.json({
+        status: cachedAiProbe.status,
+        detail: cachedAiProbe.detail,
+        checkedAt: new Date(cachedAiProbe.checkedAt).toISOString(),
+      });
+      return;
+    }
+
+    try {
+      await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: 'OK',
+      });
+      cachedAiProbe = {
+        status: 'connected',
+        detail: 'Đã kết nối thực tế tới dịch vụ Gemini AI.',
+        checkedAt: now,
+      };
+      res.json({
+        status: cachedAiProbe.status,
+        detail: cachedAiProbe.detail,
+        checkedAt: new Date(now).toISOString(),
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      const isQuota = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
+      const status = isQuota ? 'quota_exceeded' : 'disconnected';
+      cachedAiProbe = {
+        status,
+        detail: formatGeminiError(err),
+        checkedAt: now,
+      };
+      res.json({
+        status,
+        detail: cachedAiProbe.detail,
+        checkedAt: new Date(now).toISOString(),
+      });
+    }
+  });
+
+  // Section XV: 1-on-1 Context-Aware ELECTRO AI Tutor (5 Modes + optional circuit image)
+  const ELECTRO_TUTOR_SYSTEM_PROMPT = `Bạn là ELECTRO AI, gia sư môn Công nghệ 12 – Công nghệ Điện – Điện tử. Bạn hỗ trợ học sinh học tập thông qua khám phá, thực hành và giải quyết vấn đề.
+
+Hãy sử dụng dữ liệu mô phỏng thực tế được hệ thống cung cấp để giải thích hiện tượng. Không tự tạo kết quả đo, không khẳng định một lỗi khi chưa có căn cứ.
+
+Ưu tiên đặt câu hỏi gợi mở và hướng dẫn từng bước để học sinh tự phát hiện kiến thức. Không đưa ngay đáp án hoàn chỉnh khi học sinh chưa thực hiện nhiệm vụ.
+
+Sử dụng tiếng Việt rõ ràng, chính xác, phù hợp học sinh lớp 12.
+
+Không hướng dẫn học sinh thao tác trực tiếp với điện lưới hoặc thiết bị nguy hiểm. Luôn phân biệt mô phỏng giáo dục với hệ thống kĩ thuật thực tế.
+
+Khi học sinh hoàn thành nhiệm vụ, hãy nhận xét cụ thể về kiến thức, kĩ năng, kết quả và đề xuất nhiệm vụ tiếp theo.`;
+
+  const TUTOR_MODE_INSTRUCTIONS: Record<string, string> = {
+    explain: 'Chế độ 1 – Giải thích kiến thức: Giải thích ngắn gọn, rõ bản chất vật lí – kĩ thuật dựa trên thông số hiện tại và kết thúc bằng 1 câu hỏi kiểm tra hiểu bài.',
+    guide: 'Chế độ 2 – Hướng dẫn thực hành: Đưa ra 2–3 bước thao tác tiếp theo để học sinh tự thử nghiệm trên mô phỏng, chưa tiết lộ ngay đáp án cuối cùng.',
+    debug: 'Chế độ 3 – Phân tích lỗi mạch: Căn cứ đúng vào danh sách lỗi và số đo từ bộ giải. Nếu bộ giải chưa báo lỗi cụ thể, hướng dẫn học sinh kiểm tra lần lượt: nguồn điện, kết nối dây, cực tính linh kiện và giá trị thông số.',
+    challenge: 'Chế độ 4 – Đặt câu hỏi thử thách: Đề xuất 1 tình huống thử thách thực hành phù hợp bài đang mở, yêu cầu học sinh tự chỉnh thông số và báo lại kết quả đo.',
+    evaluate: 'Chế độ 5 – Đánh giá và gợi ý cải thiện: Nhận xét cụ thể theo 5 thành phần năng lực công nghệ (nhận thức, giao tiếp, sử dụng, đánh giá, thiết kế) dựa trên kết quả mô phỏng hiện có và gợi ý bước cải tiến.',
+  };
+
+  app.post('/api/ai/tutor', async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ. Vui lòng kiểm tra Settings > Secrets.',
+          code: 'AI_KEY_MISSING',
+        });
+        return;
+      }
+
+      const message = sanitizeShortString(req.body?.message, 2000);
+      const modeRaw = sanitizeShortString(req.body?.mode, 32);
+      const mode = TUTOR_MODE_INSTRUCTIONS[modeRaw] ? modeRaw : 'guide';
+      const telemetry = req.body?.telemetry && typeof req.body.telemetry === 'object' ? req.body.telemetry : null;
+      const historyRaw = Array.isArray(req.body?.history) ? req.body.history.slice(-6) : [];
+      const imageBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '';
+      const imageMimeType = sanitizeShortString(req.body?.imageMimeType, 64);
+
+      if (!message && !imageBase64) {
+        res.status(400).json({ error: 'Vui lòng nhập câu hỏi hoặc đính kèm hình ảnh mạch điện.' });
+        return;
+      }
+
+      if (imageBase64 && (imageBase64.length > MAX_BASE64_LENGTH || !ALLOWED_IMAGE_MIMES.has(imageMimeType))) {
+        res.status(400).json({ error: 'Ảnh đính kèm phải là PNG/JPG/WEBP và không vượt quá 10 MB.' });
+        return;
+      }
+
+      const contextLines: string[] = [
+        `[CHẾ ĐỘ GIA SƯ]: ${TUTOR_MODE_INSTRUCTIONS[mode]}`,
+      ];
+
+      if (telemetry) {
+        const simTitle = sanitizeShortString(telemetry.simTitle, 160);
+        const lessonRef = sanitizeShortString(telemetry.lessonRef, 160);
+        const powerStr = typeof telemetry.powerOn === 'boolean' ? (telemetry.powerOn ? 'ĐANG BẬT NGUỒN' : 'ĐANG TẮT NGUỒN') : 'Không rõ';
+        contextLines.push(`[BÀI MÔ PHỎNG HIỆN TẠI]: #${Number(telemetry.simId) || 0} - ${simTitle} (${lessonRef})`);
+        contextLines.push(`[TRẠNG THÁI NGUỒN]: ${powerStr}`);
+        if (Array.isArray(telemetry.components) && telemetry.components.length > 0) {
+          contextLines.push(`[LINH KIỆN]: ${telemetry.components.slice(0, 20).map((c: unknown) => sanitizeShortString(c, 60)).join(', ')}`);
+        }
+        if (telemetry.parameters && typeof telemetry.parameters === 'object') {
+          const paramPairs = Object.entries(telemetry.parameters)
+            .slice(0, 20)
+            .map(([k, v]) => `${sanitizeShortString(k, 40)}=${sanitizeShortString(String(v), 40)}`);
+          contextLines.push(`[THÔNG SỐ ĐANG CHỈNH]: ${paramPairs.join('; ')}`);
+        }
+        if (Array.isArray(telemetry.measurements) && telemetry.measurements.length > 0) {
+          const meas = telemetry.measurements
+            .slice(0, 12)
+            .map((m: Record<string, unknown>) => `${sanitizeShortString(m.label, 50)}: ${sanitizeShortString(m.value, 40)} ${sanitizeShortString(m.unit, 16)}`.trim());
+          contextLines.push(`[KẾT QUẢ ĐO THỰC TẾ TỪ BỘ GIẢI]: ${meas.join(' | ')}`);
+        }
+        if (Array.isArray(telemetry.faults) && telemetry.faults.length > 0) {
+          const fList = telemetry.faults
+            .slice(0, 8)
+            .map((f: Record<string, unknown>) => `[${sanitizeShortString(f.severity, 12)}] ${sanitizeShortString(f.message, 160)}`);
+          contextLines.push(`[LỖI BỘ GIẢI PHÁT HIỆN]: ${fList.join(' ; ')}`);
+        } else {
+          contextLines.push('[LỖI BỘ GIẢI PHÁT HIỆN]: Không có lỗi được ghi nhận.');
+        }
+        if (telemetry.currentTask) {
+          contextLines.push(`[NHIỆM VỤ HỌC SINH ĐANG LÀM]: ${sanitizeShortString(telemetry.currentTask, 260)}`);
+        }
+      }
+
+      if (historyRaw.length > 0) {
+        const transcript = historyRaw
+          .map((h: Record<string, unknown>) => `${h.role === 'user' ? 'Học sinh' : 'ELECTRO AI'}: ${sanitizeShortString(h.text, 400)}`)
+          .join('\n');
+        contextLines.push(`\n[LỊCH SỬ HỘI THOẠI GẦN ĐÂY]:\n${transcript}`);
+      }
+
+      contextLines.push(`\n[CÂU HỎI MỚI CỦA HỌC SINH]:\n${message || 'Hãy quan sát hình ảnh mạch điện này và hướng dẫn em kiểm tra.'}`);
+
+      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+      if (imageBase64) {
+        parts.push({ inlineData: { mimeType: imageMimeType, data: imageBase64 } });
+      }
+      parts.push({ text: contextLines.join('\n') });
+
+      const response = await callGeminiWithRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: { parts },
+          config: {
+            systemInstruction: ELECTRO_TUTOR_SYSTEM_PROMPT,
+          },
+        })
+      );
+
+      res.json({ reply: (response.text ?? '').trim() || 'ELECTRO AI chưa nhận được phản hồi. Em hãy thử đặt câu hỏi rõ hơn nhé.' });
+    } catch (err: unknown) {
+      res.status(502).json({ error: formatGeminiError(err) });
+    }
+  });
+
+  // Section VIII: AI Camera Electronic Component Recognition
+  const COMPONENT_RECOGNITION_SCHEMA = {
+    type: Type.OBJECT,
+    properties: {
+      confident: {
+        type: Type.BOOLEAN,
+        description: 'true nếu ảnh đủ rõ để xác định linh kiện điện tử; false nếu ảnh mờ, thiếu sáng hoặc không phải linh kiện điện tử.',
+      },
+      insufficientInfoReason: {
+        type: Type.STRING,
+        description: 'Nếu confident=false, nêu rõ lí do chưa đủ thông tin và hướng dẫn chụp lại. Tuyệt đối không bịa thông số.',
+      },
+      componentName: { type: Type.STRING, description: 'Tên linh kiện bằng tiếng Việt (vd: Điện trở than 4 vòng màu, Tụ gốm, LED đỏ 5mm, Arduino Uno R3...).' },
+      category: { type: Type.STRING, description: 'Một trong: Điện trở, Tụ điện, Cuộn cảm, Diode, LED, Transistor, IC, Rơ-le, Cảm biến, Bo mạch Arduino, Không xác định.' },
+      schematicSymbol: { type: Type.STRING, description: 'Mô tả kí hiệu trên sơ đồ nguyên lí (vd: Hình chữ nhật có 2 đầu dây, kí hiệu R).' },
+      identifyingFeatures: { type: Type.STRING, description: 'Đặc điểm nhận dạng trực tiếp quan sát được trên ảnh.' },
+      functionPurpose: { type: Type.STRING, description: 'Công dụng chính của linh kiện trong mạch điện – điện tử.' },
+      detectedParameters: { type: Type.STRING, description: 'Thông số thực sự đọc được trên thân ảnh; nếu không đọc rõ chữ/vòng màu thì ghi rõ "Chưa đủ rõ để đọc thông số trực tiếp".' },
+      workingPrinciple: { type: Type.STRING, description: 'Nguyên lí hoạt động ngắn gọn, chính xác theo SGK Công nghệ 12.' },
+      realWorldApplications: { type: Type.STRING, description: '2–3 ứng dụng thực tế tiêu biểu.' },
+      relatedLesson: { type: Type.STRING, description: 'Bài học liên quan trong SGK Công nghệ 12 Kết nối tri thức.' },
+      suggestedSimulationId: { type: Type.INTEGER, description: 'Mã bài mô phỏng gợi ý từ 1 đến 60 (vd: 1 cho điện trở, 6 cho tụ điện, 7 cho cuộn cảm, 8 cho diode, 9 cho LED, 10 cho transistor, 46 cho Arduino, 49 cho PIR, 50 cho LDR).' },
+      detectedResistorBands: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: 'Nếu là điện trở và nhìn thấy vòng màu, liệt kê mã tiếng Anh trong tập: black, brown, red, orange, yellow, green, blue, violet, gray, white, gold, silver. Để mảng rỗng nếu không phải điện trở hoặc không nhìn rõ.',
+      },
+    },
+    required: [
+      'confident',
+      'componentName',
+      'category',
+      'schematicSymbol',
+      'identifyingFeatures',
+      'functionPurpose',
+      'detectedParameters',
+      'workingPrinciple',
+      'realWorldApplications',
+      'relatedLesson',
+      'suggestedSimulationId',
+      'detectedResistorBands',
+    ],
+  };
+
+  app.post('/api/ai/recognize-component', async (req, res) => {
+    try {
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error: 'Chưa cấu hình GEMINI_API_KEY trên máy chủ. Không thể gọi AI Camera nhận diện ảnh.',
+          code: 'AI_KEY_MISSING',
+        });
+        return;
+      }
+
+      const imageBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '';
+      const imageMimeType = sanitizeShortString(req.body?.imageMimeType, 64);
+
+      if (!imageBase64 || !ALLOWED_IMAGE_MIMES.has(imageMimeType)) {
+        res.status(400).json({ error: 'Vui lòng cung cấp ảnh hợp lệ (PNG, JPG hoặc WEBP).' });
+        return;
+      }
+      if (imageBase64.length > MAX_BASE64_LENGTH) {
+        res.status(413).json({ error: 'Ảnh vượt quá giới hạn 10 MB.' });
+        return;
+      }
+
+      const response = await callGeminiWithRetry(() =>
+        ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: {
+            parts: [
+              { inlineData: { mimeType: imageMimeType, data: imageBase64 } },
+              {
+                text: 'Quan sát ảnh này để nhận diện linh kiện điện tử (Điện trở, Tụ điện, Cuộn cảm, Diode, LED, Transistor, IC, Rơ-le, Cảm biến hoặc Bo mạch Arduino). Nếu ảnh không rõ hoặc không thấy linh kiện điện tử, đặt confident=false và KHÔNG bịa đặt thông số. Nếu là điện trở, đề xuất các vòng màu quan sát được trong detectedResistorBands để học sinh tự xác nhận lại trước khi tính.',
+              },
+            ],
+          },
+          config: {
+            systemInstruction:
+              'Bạn là chuyên gia linh kiện điện tử và giáo viên Công nghệ 12 Việt Nam. Trả lời trung thực, khoa học theo đúng JSON schema. Khi ảnh mờ hoặc thiếu sáng, tuyệt đối không bịa thông số.',
+            responseMimeType: 'application/json',
+            responseSchema: COMPONENT_RECOGNITION_SCHEMA,
+          },
+        })
+      );
+
+      const raw = (response.text ?? '').trim();
+      if (!raw) {
+        res.status(502).json({ error: 'AI không trả về dữ liệu nhận diện.' });
+        return;
+      }
+
+      const parsed = JSON.parse(raw);
+      const validColors = new Set([
+        'black', 'brown', 'red', 'orange', 'yellow', 'green',
+        'blue', 'violet', 'gray', 'white', 'gold', 'silver',
+      ]);
+      const bands = Array.isArray(parsed.detectedResistorBands)
+        ? parsed.detectedResistorBands
+            .map((b: unknown) => sanitizeShortString(b, 16).toLowerCase())
+            .filter((b: string) => validColors.has(b))
+            .slice(0, 5)
+        : [];
+
+      res.json({
+        result: {
+          confident: Boolean(parsed.confident),
+          insufficientInfoReason: sanitizeShortString(parsed.insufficientInfoReason, 400),
+          componentName: sanitizeShortString(parsed.componentName, 140) || 'Chưa xác định',
+          category: sanitizeShortString(parsed.category, 60) || 'Không xác định',
+          schematicSymbol: sanitizeShortString(parsed.schematicSymbol, 240),
+          identifyingFeatures: sanitizeShortString(parsed.identifyingFeatures, 350),
+          functionPurpose: sanitizeShortString(parsed.functionPurpose, 350),
+          detectedParameters: sanitizeShortString(parsed.detectedParameters, 260),
+          workingPrinciple: sanitizeShortString(parsed.workingPrinciple, 400),
+          realWorldApplications: sanitizeShortString(parsed.realWorldApplications, 300),
+          relatedLesson: sanitizeShortString(parsed.relatedLesson, 180),
+          suggestedSimulationId: Math.max(1, Math.min(60, Number(parsed.suggestedSimulationId) || 1)),
+          detectedResistorBands: bands,
+        },
+      });
+    } catch (err: unknown) {
+      res.status(502).json({ error: formatGeminiError(err) });
+    }
+  });
+
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
